@@ -1,6 +1,6 @@
 {
   "name": "dsh-fastfetch",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "type": "module",
   "description": "Fastfetch-style system info and DSH runtime panel: slash command, tool, colored desktop card, settings page",
   "keywords": [
@@ -35,7 +35,8 @@
     "test": "node --test test/*.test.js"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.1"
   },
   "dsh": {
     "bundle": {
