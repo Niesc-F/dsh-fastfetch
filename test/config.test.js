@@ -6,7 +6,7 @@ test('空配置会得到完整默认值', () => {
   const cfg = normalizeConfig(undefined)
   assert.deepEqual(cfg.modules, DEFAULT_CONFIG.modules)
   assert.equal(cfg.display.separator, ': ')
-  assert.equal(cfg.general.timeoutMs, 1500)
+  assert.equal(cfg.general.timeoutMs, 5000)
 })
 
 test('部分配置只覆盖指定字段', () => {

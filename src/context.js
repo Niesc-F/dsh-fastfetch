@@ -59,26 +59,34 @@ function readAsarVersion(asarPath) {
 }
 
 function readDshVersion() {
-  const candidates = []
-  if (process.resourcesPath) candidates.push(path.join(process.resourcesPath, 'package.json'))
   const execDir = path.dirname(process.execPath)
-  candidates.push(path.join(execDir, 'resources', 'package.json'))
-  candidates.push(path.join(execDir, '..', 'resources', 'package.json'))
+  const resourceDirs = []
+  if (process.resourcesPath) resourceDirs.push(process.resourcesPath)
+  resourceDirs.push(path.join(execDir, 'resources'))
+  resourceDirs.push(path.join(execDir, '..', 'resources'))
+
+  // 解包后的安装形态：resources/app/package.json 就是主包清单。
+  const candidates = []
+  for (const resourceDir of resourceDirs) {
+    candidates.push(path.join(resourceDir, 'app', 'package.json'))
+    candidates.push(path.join(resourceDir, 'package.json'))
+  }
   for (const file of candidates) {
     const pkg = readJson(file)
     if (pkg && typeof pkg.version === 'string' && pkg.version) return pkg.version
   }
-  // 新版只有 asar：依次试 <安装目录>/resources/app.asar 和进程自身的 resources
+
+  // 打包形态：版本在 app.asar 里。
   const asarCandidates = []
-  if (process.resourcesPath) asarCandidates.push(path.join(process.resourcesPath, 'app.asar'))
-  asarCandidates.push(path.join(execDir, 'resources', 'app.asar'))
-  asarCandidates.push(path.join(execDir, '..', 'resources', 'app.asar'))
+  for (const resourceDir of resourceDirs) asarCandidates.push(path.join(resourceDir, 'app.asar'))
   if (process.env.DSH_INSTALL_DIR) {
-    // DSH_INSTALL_DIR 指向 ...\app.asar\dsh\node_modules\@deepseek-ai\dsh
-    const marker = `${path.sep}app.asar${path.sep}`
-    const at = process.env.DSH_INSTALL_DIR.indexOf(marker)
-    if (at > 0) {
-      asarCandidates.unshift(`${process.env.DSH_INSTALL_DIR.slice(0, at + marker.length - 1)}`)
+    // DSH_INSTALL_DIR 指向 .../app.asar/dsh/node_modules/@deepseek-ai/dsh 或 .../app/dsh/...
+    for (const marker of [`${path.sep}app.asar${path.sep}`, `${path.sep}app${path.sep}dsh${path.sep}`]) {
+      const at = process.env.DSH_INSTALL_DIR.indexOf(marker)
+      if (at > 0) {
+        asarCandidates.unshift(process.env.DSH_INSTALL_DIR.slice(0, at + marker.length - 1))
+        break
+      }
     }
   }
   for (const asar of asarCandidates) {

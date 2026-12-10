@@ -221,20 +221,80 @@ async function detectDisks() {
   return unixDisks()
 }
 
+/**
+ * 虚拟网卡与代理 TUN 的地址不是用户想看的「本地 IP」。
+ * 198.18.0.0/15 是 RFC 2544 的 benchmark 网段，Clash/Surge 一类工具的
+ * TUN 网卡默认就占这一段；再按网卡名排掉常见虚拟设备。
+ */
+const VIRTUAL_IFACE = /(^|\b)(tun|tap|utun|clash|mihomo|surge|vortex|wireguard|tailscale|zerotier|wintun|npcap|vboxnet|vmnet|vethernet|hyper-v|loopback|pseudo)(\b|$|\d)/i
+
+/**
+ * 虚拟化厂商的 MAC OUI。中文版 Windows 上虚拟网卡常被命名成「以太网 2」
+ * 这类看不出来的名字，只能靠 MAC 前缀认：VirtualBox 0A:00:27、
+ * VMware 00:50:56 / 00:0C:29 / 00:05:69 / 00:1C:14、Hyper-V 00:15:5D、
+ * Docker 02:42、Tailscale 的 100.x 走地址判定。
+ */
+const VIRTUAL_OUI = /^(0a:00:27|00:50:56|00:0c:29|00:05:69|00:1c:14|00:15:5d|02:42|08:00:27)/i
+
+
+function isPrivateIpv4(address) {
+  if (address.startsWith('10.')) return true
+  if (address.startsWith('192.168.')) return true
+  const match = /^172\.(\d+)\./.exec(address)
+  if (match) {
+    const second = Number(match[1])
+    return second >= 16 && second <= 31
+  }
+  return false
+}
+
+function isSpecialIpv4(address) {
+  if (address.startsWith('169.254.')) return true
+  if (address.startsWith('127.')) return true
+  if (address.startsWith('0.')) return true
+  // 198.18.0.0/15 benchmark，代理 TUN 常用
+  if (/^198\.(18|19)\./.test(address)) return true
+  // 100.64.0.0/10 CGNAT，Tailscale 一类会占
+  const cgnat = /^100\.(\d+)\./.exec(address)
+  if (cgnat) {
+    const second = Number(cgnat[1])
+    if (second >= 64 && second <= 127) return true
+  }
+  return false
+}
+
+/** 越小越优先：真实局域网 > 私有段 > 其他公网 > 特殊/虚拟。 */
+function localIpRank(name, address, mac) {
+  const virtual = VIRTUAL_IFACE.test(name) || VIRTUAL_OUI.test(mac ?? '')
+  const special = isSpecialIpv4(address)
+  const priv = isPrivateIpv4(address)
+  if (special) return virtual ? 4 : 3
+  if (priv) return virtual ? 2 : 0
+  return virtual ? 5 : 1
+}
+
 function detectLocalIp() {
   const interfaces = os.networkInterfaces()
+  const candidates = []
   for (const [name, addresses] of Object.entries(interfaces)) {
     for (const address of addresses ?? []) {
       if (address.internal) continue
       if (address.family !== 'IPv4') continue
-      if (address.address.startsWith('169.254.')) continue
-      return {
-        value: address.address,
-        detailValue: `${name}${address.mac && address.mac !== '00:00:00:00:00:00' ? ` · ${address.mac}` : ''}`,
-      }
+      candidates.push({ name, address })
     }
   }
-  return null
+  candidates.sort(
+    (a, b) =>
+      localIpRank(a.name, a.address.address, a.address.mac) -
+      localIpRank(b.name, b.address.address, b.address.mac),
+  )
+  const best = candidates[0]
+  if (!best) return null
+  const mac = best.address.mac
+  return {
+    value: best.address.address,
+    detailValue: `${best.name}${mac && mac !== '00:00:00:00:00:00' ? ` · ${mac}` : ''}`,
+  }
 }
 
 export const systemModules = [

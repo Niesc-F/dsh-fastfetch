@@ -5,7 +5,7 @@
  * 类型校验和范围收敛。用户只写想覆盖的字段，其余取默认值。
  */
 
-export const PLUGIN_VERSION = '0.6.7'
+export const PLUGIN_VERSION = '0.6.8'
 
 export const DEFAULT_MODULES = [
   'title',
@@ -73,7 +73,10 @@ export const DEFAULT_CONFIG = Object.freeze({
     maxSkills: 0,
   },
   general: {
-    timeoutMs: 1500,
+    // 这是所有模块共用的外层超时，必须容得下最慢的那个：
+    // 显卡走 PowerShell + Get-CimInstance，冷启动常在 1.5~2s，
+    // 内层 runFile 已放宽到 4s，这里给到 5s 才不会先把它掐死。
+    timeoutMs: 5000,
     cacheTtlMs: 5000,
     showErrors: false,
   },
