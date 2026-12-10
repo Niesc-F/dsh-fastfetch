@@ -28,6 +28,82 @@ function parseOsRelease(text) {
   return map
 }
 
+/**
+ * SMBIOS 内存类型编码 → 名称。只列用户真会遇到的几代，
+ * 其余按 0x 原样输出，宁可少猜也不硬编。
+ */
+const SMBIOS_MEMORY_TYPE = new Map([
+  [20, 'DDR'],
+  [21, 'DDR2'],
+  [22, 'DDR2 FB-DIMM'],
+  [24, 'DDR3'],
+  [26, 'DDR4'],
+  [27, 'LPDDR'],
+  [28, 'LPDDR2'],
+  [29, 'LPDDR3'],
+  [30, 'LPDDR4'],
+  [34, 'DDR5'],
+  [35, 'LPDDR5'],
+])
+
+/** 同一次进程里只问一次物理内存条信息。 */
+let memoryHardwarePromise = null
+
+/**
+ * 读物理内存的类型与实际频率。
+ * 多根混插时取出现次数最多的那种，频率取最小值（保守：按最慢的那根算）。
+ * 拿不到就返回 null，调用方不加前缀，不影响原来的用量显示。
+ */
+function detectMemoryHardware() {
+  if (memoryHardwarePromise) return memoryHardwarePromise
+  memoryHardwarePromise = (async () => {
+    if (process.platform !== 'win32') return null
+    for (const command of ['powershell.exe', 'pwsh.exe']) {
+      const result = await runFile(
+        command,
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-CimInstance Win32_PhysicalMemory | Select-Object SMBIOSMemoryType,ConfiguredClockSpeed,Speed | ConvertTo-Json -Compress',
+        ],
+        { timeoutMs: 5000 },
+      )
+      if (!result.ok || !result.stdout) continue
+      let parsed
+      try {
+        parsed = JSON.parse(result.stdout.trim())
+      } catch {
+        continue
+      }
+      const sticks = Array.isArray(parsed) ? parsed : parsed ? [parsed] : []
+      if (sticks.length === 0) continue
+
+      const typeCounts = new Map()
+      const speeds = []
+      for (const stick of sticks) {
+        const code = Number(stick?.SMBIOSMemoryType)
+        const name = SMBIOS_MEMORY_TYPE.get(code)
+        if (name) typeCounts.set(name, (typeCounts.get(name) ?? 0) + 1)
+        const speed = Number(stick?.ConfiguredClockSpeed) || Number(stick?.Speed) || 0
+        if (speed > 0) speeds.push(speed)
+      }
+
+      const type = [...typeCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+      const speed = speeds.length > 0 ? Math.min(...speeds) : null
+      if (!type && !speed) continue
+      return {
+        type,
+        speed,
+        count: sticks.length,
+        label: [type, speed ? `${speed} MHz` : null].filter(Boolean).join(' '),
+      }
+    }
+    return null
+  })()
+  return memoryHardwarePromise
+}
+
 async function detectOs() {
   const platform = process.platform
   if (platform === 'win32') {
@@ -433,8 +509,11 @@ export const systemModules = [
       const total = os.totalmem()
       const free = os.freemem()
       const used = Math.max(0, total - free)
+      const hardware = await detectMemoryHardware()
+      const usage = `${formatBytes(used)} / ${formatBytes(total)}`
       return {
-        value: `${formatBytes(used)} / ${formatBytes(total)}`,
+        // 拿得到就前置「DDR3 1600 MHz | 」，拿不到就保持原来的纯用量
+        value: hardware?.label ? `${hardware.label} | ${usage}` : usage,
         detailValue: `free ${formatBytes(free)}`,
         percent: total > 0 ? (used / total) * 100 : 0,
         bar: true,
